@@ -47,6 +47,14 @@
           "vins": "Járművek"
         }
       },
+      "reconfigure": {
+        "title": "Chery Europe újrakonfigurálása",
+        "description": "Jelentkezzen be újra másik e-mail-címmel vagy telefonszámmal. A jelenleg beállított fiók: {destination}. Az eszközök, entitások és beállítások megmaradnak.",
+        "menu_options": {
+          "login_email": "Bejelentkezés e-maillel (ajánlott)",
+          "login_phone": "Bejelentkezés telefonszámmal (SMS)"
+        }
+      },
       "reauth_confirm": {
         "title": "Chery Europe újbóli hitelesítése",
         "description": "Új bejelentkezési kód küldése a(z) {destination} címre a Chery Europe-fiók újbóli hitelesítéséhez.",
@@ -72,7 +80,8 @@
     },
     "abort": {
       "already_configured": "Ez a Chery Europe-fiók már be van állítva.",
-      "reauth_successful": "Az újbóli hitelesítés sikeres."
+      "reauth_successful": "Az újbóli hitelesítés sikeres.",
+      "reconfigure_successful": "Az újrakonfigurálás sikeres."
     }
   },
   "options": {
