@@ -47,6 +47,14 @@
           "vins": "Pojazdy"
         }
       },
+      "reconfigure": {
+        "title": "Zmień konto Chery Europe",
+        "description": "Zaloguj się ponownie innym adresem e-mail lub numerem telefonu. Obecnie skonfigurowane konto: {destination}. Urządzenia, encje i opcje zostaną zachowane.",
+        "menu_options": {
+          "login_email": "Zaloguj e-mailem (zalecane)",
+          "login_phone": "Zaloguj numerem telefonu (SMS)"
+        }
+      },
       "reauth_confirm": {
         "title": "Ponowne logowanie Chery Europe",
         "description": "Wyślij nowy kod logowania na {destination}, aby ponownie uwierzytelnić konto Chery Europe.",
@@ -72,7 +80,8 @@
     },
     "abort": {
       "already_configured": "To konto Chery Europe jest już skonfigurowane.",
-      "reauth_successful": "Ponowne logowanie zakończone sukcesem."
+      "reauth_successful": "Ponowne logowanie zakończone sukcesem.",
+      "reconfigure_successful": "Konto zaktualizowane."
     }
   },
   "options": {
