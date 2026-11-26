@@ -42,8 +42,10 @@ from .entity import (
     vehicle_uid,
 )
 from .quick_departure import (
+    HEAT_TAIL,
     QuickDepartureHeating,
     entity_ids,
+    heat_target,
     heating_snapshot,
 )
 
@@ -58,6 +60,8 @@ DEPARTURE_SWITCH_DESCRIPTION = SwitchEntityDescription(
 
 #: Minutes ahead of the switch that a quick departure is scheduled.
 DEPARTURE_SOON_MINUTES = QUICK_DEPARTURE_MINUTES
+#: Extra slack on the failsafe climate restore, kept above the sequence's tail.
+HEAT_RESTORE_MARGIN = 30.0
 
 DEPARTURE_SOON_SWITCH_DESCRIPTION = SwitchEntityDescription(
     key="departure_in_15_min",
@@ -835,12 +839,7 @@ class CheryEuropeDepartureSoonSwitch(CheryEuropeEntity, SwitchEntity, RestoreEnt
 
     async def _async_heat(self, travel_time: str) -> None:
         """Start the pre-departure heating aimed at the scheduled time."""
-        now = dt_util.now()
-        target = now.replace(second=0, microsecond=0) + timedelta(
-            hours=int(travel_time[:2]), minutes=int(travel_time[3:5])
-        )
-        if target < now:
-            target += timedelta(days=1)
+        target = heat_target(travel_time, dt_util.now())
         if self._heat is not None and self._heat.running:
             await self._heat.async_retarget(target)
         elif self._heat is not None and self._heat.snapshot is not None:
@@ -854,8 +853,12 @@ class CheryEuropeDepartureSoonSwitch(CheryEuropeEntity, SwitchEntity, RestoreEnt
                 self.hass, self._entry.entry_id, target
             )
             await self._heat.async_start(snapshot)
+        # The sequence puts the settings back itself once the tail is over; this
+        # timer is only the failsafe, so it must not fire before that tail.
         self._async_schedule_heat_restore(
             max(0.0, (target - dt_util.now()).total_seconds())
+            + HEAT_TAIL.total_seconds()
+            + HEAT_RESTORE_MARGIN
         )
 
     async def async_turn_off(self, **kwargs: Any) -> None:

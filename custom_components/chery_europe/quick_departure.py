@@ -83,6 +83,25 @@ def entity_ids(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
     return resolved
 
 
+def heat_target(travel_time: str, now: datetime) -> datetime:
+    """Return the next moment on the clock that matches ``travel_time``.
+
+    ``travel_time`` is a wall-clock "HH:MM", the form the departure plan stores,
+    so it has to be read as a time of day. Adding it to ``now`` as a duration
+    (``now + timedelta(hours=14, minutes=5)``) pushed the target a day ahead and
+    the wheel and the seat never came on before the departure.
+    """
+    clock = dt_util.parse_time(travel_time)
+    if clock is None:
+        raise ValueError(f"nieprawidłowa godzina wyjazdu: {travel_time!r}")
+    target = now.replace(
+        hour=clock.hour, minute=clock.minute, second=0, microsecond=0
+    )
+    if target <= now:
+        target += timedelta(days=1)
+    return target
+
+
 def heating_snapshot(hass: HomeAssistant, ids: dict[str, Any]) -> dict[str, Any]:
     """Read what has to be put back after the heating ends."""
     climate = hass.states.get(ids.get("climate", ""))

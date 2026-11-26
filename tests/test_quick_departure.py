@@ -495,3 +495,35 @@ async def test_seconds_never_go_negative(fast):
     heating = qd.QuickDepartureHeating(_Hass(), ENTRY, dt_util.now())
     assert heating._seconds(dt_util.now() - timedelta(minutes=5)) == 0.0
     assert heating._seconds(dt_util.now() + timedelta(minutes=5)) > 0.0
+
+
+# --- the departure moment -------------------------------------------------
+
+
+def test_heat_target_reads_the_time_of_day_not_a_duration():
+    """``14:05`` means five past two, not fourteen hours and five minutes ahead."""
+    now = dt_util.now().replace(hour=13, minute=50, second=0, microsecond=0)
+    target = qd.heat_target("14:05", now)
+    assert target == now.replace(hour=14, minute=5)
+    assert target - now == timedelta(minutes=15)
+
+
+def test_heat_target_rolls_over_midnight():
+    """A departure just after midnight belongs to the next day."""
+    now = dt_util.now().replace(hour=23, minute=50, second=0, microsecond=0)
+    target = qd.heat_target("00:05", now)
+    assert target == now.replace(hour=0, minute=5) + timedelta(days=1)
+
+
+def test_heat_target_never_returns_the_present_moment():
+    """The very minute of the request is already gone, so it means tomorrow."""
+    now = dt_util.now().replace(hour=14, minute=5, second=30, microsecond=0)
+    assert qd.heat_target("14:05", now) == now.replace(
+        hour=14, minute=5, second=0, microsecond=0
+    ) + timedelta(days=1)
+
+
+def test_heat_target_refuses_a_time_it_cannot_read():
+    """A malformed time raises instead of heating at a guessed hour."""
+    with pytest.raises(ValueError):
+        qd.heat_target("14.05", dt_util.now())
