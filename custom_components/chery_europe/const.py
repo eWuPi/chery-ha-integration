@@ -182,6 +182,12 @@ API_TRAVEL_APPOINT_CONTROL_PATHS: tuple[str, ...] = (
 # Preparation plans are read at most this often, whatever the poll interval,
 # so a 1-minute HV poll does not multiply the API calls.
 PREPARE_POLL_INTERVAL = timedelta(minutes=60)
+# Close to a departure the plan is re-read more often: the app and the cloud can
+# change the plan shortly before it runs, and a stale plan would make Home
+# Assistant show (and act on) the wrong hour. Outside this window the normal
+# interval above applies.
+PREPARE_POLL_NEAR_INTERVAL = timedelta(minutes=15)
+PREPARE_NEAR_WINDOW = timedelta(hours=3)
 # A plan written to the car must survive the first travelQuery answers: the
 # cloud accepts ``travelManage`` immediately, but the vehicle applies it only
 # after it wakes, so an early read still reports the old plan and would put the

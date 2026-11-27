@@ -33,7 +33,9 @@ from .const import (
     NO_COMMAND_ERROR,
     NON_CONTROL_COMMAND_IDS,
     POST_COMMAND_REFRESH_DELAYS,
+    PREPARE_NEAR_WINDOW,
     PREPARE_POLL_INTERVAL,
+    PREPARE_POLL_NEAR_INTERVAL,
     PREPARE_WRITE_GUARD,
     REFRESH_HV_WAIT_SECONDS,
     WAKE_POLL_SECONDS,
@@ -403,6 +405,26 @@ class CheryEuropeDataUpdateCoordinator(DataUpdateCoordinator[CheryData]):
         """Poll faster while the vehicle is charging or the HV system is on."""
         self.update_interval = self._poll_interval_for(data)
 
+    def _prepare_poll_interval(self, data: CheryData, now: datetime) -> timedelta:
+        """Return how long a travelQuery answer is reused.
+
+        Sixty minutes normally, fifteen while the next departure is inside
+        ``PREPARE_NEAR_WINDOW``: a plan the owner edits shortly before it runs
+        would otherwise stay invisible to Home Assistant for up to an hour.
+        """
+        raw = data.prepare_next_departure
+        if not raw:
+            return PREPARE_POLL_INTERVAL
+        try:
+            upcoming = datetime.fromisoformat(str(raw))
+        except ValueError:
+            return PREPARE_POLL_INTERVAL
+        if upcoming.tzinfo is None:
+            upcoming = upcoming.replace(tzinfo=UTC)
+        if timedelta(0) <= upcoming - now <= PREPARE_NEAR_WINDOW:
+            return PREPARE_POLL_NEAR_INTERVAL
+        return PREPARE_POLL_INTERVAL
+
     def schedule_refresh_after_command(self) -> None:
         """Schedule post-command refreshes without failing the caller."""
         self.hass.async_create_task(self._refresh_after_command_safe())
@@ -453,8 +475,9 @@ class CheryEuropeDataUpdateCoordinator(DataUpdateCoordinator[CheryData]):
     async def _merge_travel_appointment(self, data: CheryData) -> CheryData:
         """Read the scheduled cabin/battery preparation plans.
 
-        Polled at most every ``PREPARE_POLL_INTERVAL`` so a short HV poll
-        interval does not multiply the requests sent to the account. A failed
+        Polled at most every ``PREPARE_POLL_INTERVAL`` (``PREPARE_POLL_NEAR_INTERVAL``
+        while the next departure is close) so a short HV poll interval does not
+        multiply the requests sent to the account. A failed
         query keeps the last plan list.
         """
         if not data.vin:
@@ -469,7 +492,7 @@ class CheryEuropeDataUpdateCoordinator(DataUpdateCoordinator[CheryData]):
                 return data
             self._prepare_written_at = None
         last = self._prepare_polled_at
-        if last is not None and now - last < PREPARE_POLL_INTERVAL:
+        if last is not None and now - last < self._prepare_poll_interval(data, now):
             return data
         query = getattr(self.api, "query_travel_appointment", None)
         if query is None:
