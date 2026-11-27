@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("homeassistant")
 
 from homeassistant.components.climate import HVACMode
+from homeassistant.const import UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.chery_europe.climate import (
@@ -202,3 +203,14 @@ def test_hvac_mode_shows_auto_when_api_enabled_even_if_local_mode_off():
     climate = CheryEuropeClimate(coordinator, CLIMATE_DESCRIPTION, entry)
 
     assert climate.hvac_mode == HVACMode.AUTO
+
+
+def test_the_climate_entity_reports_celsius():
+    """The car talks Celsius; the core converts only when it knows the unit."""
+    climate = _make_climate()
+
+    assert climate.temperature_unit == UnitOfTemperature.CELSIUS
+    # Cores from 2026.11 on turn the old _attr_temperature_unit into a
+    # deprecation error in 2027.11, so the shorthand must use the new name.
+    if hasattr(CheryEuropeClimate, "native_temperature_unit"):
+        assert climate.native_temperature_unit == UnitOfTemperature.CELSIUS

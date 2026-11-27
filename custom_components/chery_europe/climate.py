@@ -107,7 +107,15 @@ class CheryEuropeClimate(CheryEuropeEntity, ClimateEntity):
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO]
     _attr_min_temp = MIN_TEMPERATURE
     _attr_max_temp = MAX_TEMPERATURE
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    # HA 2026.11 renamed the climate shorthand to _attr_native_temperature_unit
+    # and turns the old _attr_temperature_unit into a deprecation error in
+    # 2027.11. Older cores only know the old name, and hacs.json still allows
+    # 2026.5, so pick the name the running core understands. Drop the branch
+    # once hacs.json requires 2026.11.
+    if hasattr(ClimateEntity, "native_temperature_unit"):
+        _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    else:
+        _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TURN_ON
