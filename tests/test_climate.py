@@ -214,3 +214,18 @@ def test_the_climate_entity_reports_celsius():
     # deprecation error in 2027.11, so the shorthand must use the new name.
     if hasattr(CheryEuropeClimate, "native_temperature_unit"):
         assert climate.native_temperature_unit == UnitOfTemperature.CELSIUS
+
+
+def test_temperatures_use_only_the_names_the_running_core_knows():
+    """Cores from 2026.11 want native_*; older ones only know the old names."""
+    climate = _make_climate()
+    uses_native = hasattr(CheryEuropeClimate, "native_current_temperature")
+
+    current = "native_current_temperature" if uses_native else "current_temperature"
+    target = "native_target_temperature" if uses_native else "target_temperature"
+    stale = "current_temperature" if uses_native else "native_current_temperature"
+
+    assert getattr(climate, current) == climate._read_current_temperature()
+    assert getattr(climate, target) == climate._read_target_temperature()
+    # Defining both would trip the core's deprecation report for the old one.
+    assert stale not in vars(CheryEuropeClimate)
