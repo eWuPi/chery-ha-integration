@@ -34,7 +34,10 @@ from .const import (
     NON_CONTROL_COMMAND_IDS,
     POST_COMMAND_REFRESH_DELAYS,
     PREPARE_POLL_INTERVAL,
+    PREPARE_WRITE_GUARD,
     REFRESH_HV_WAIT_SECONDS,
+    WAKE_POLL_SECONDS,
+    WAKE_WAIT_SECONDS,
     STATUS_MAX_LEN,
 )
 from .data import (
@@ -159,6 +162,9 @@ class CheryEuropeDataUpdateCoordinator(DataUpdateCoordinator[CheryData]):
         self.owns_account_session = owns_account_session
         self.permissions: dict[int, int] = {}
         self._prepare_polled_at: datetime | None = None
+        # When the departure plan was last written by us; the read that follows
+        # a command must not undo it before the car applies it.
+        self._prepare_written_at: datetime | None = None
         self._messages_polled_at: datetime | None = None
         self._messages_rescanned_at: datetime | None = None
         # Created on the first inbox poll so a failed setup costs nothing.
@@ -454,6 +460,14 @@ class CheryEuropeDataUpdateCoordinator(DataUpdateCoordinator[CheryData]):
         if not data.vin:
             return data
         now = datetime.now(UTC)
+        written = getattr(self, "_prepare_written_at", None)
+        if written is not None:
+            if now - written < PREPARE_WRITE_GUARD:
+                # The plan we just wrote wins: the car answers travelQuery with
+                # the previous plan until it wakes and applies the write, so
+                # applying that answer would silently undo the owner's change.
+                return data
+            self._prepare_written_at = None
         last = self._prepare_polled_at
         if last is not None and now - last < PREPARE_POLL_INTERVAL:
             return data
@@ -474,6 +488,11 @@ class CheryEuropeDataUpdateCoordinator(DataUpdateCoordinator[CheryData]):
 
     def invalidate_prepare_cache(self) -> None:
         """Force the next update to re-read the plans after we wrote them."""
+        self._prepare_polled_at = None
+
+    def mark_prepare_written(self) -> None:
+        """Protect the plan just written from the polls that follow it."""
+        self._prepare_written_at = datetime.now(UTC)
         self._prepare_polled_at = None
 
     async def _fetch_all_messages(self) -> tuple[list[dict], int | None, bool]:
@@ -755,6 +774,33 @@ class CheryEuropeDataUpdateCoordinator(DataUpdateCoordinator[CheryData]):
     async def async_wake(self) -> None:
         """Wake the vehicle with a benign locate request."""
         await self._run_wake_task()
+
+    async def async_ensure_online(self, timeout: float = WAKE_WAIT_SECONDS) -> bool:
+        """Wake the car and wait until it reports online.
+
+        A preparation plan written to a sleeping car is accepted by the cloud
+        but never applied by the vehicle, so every plan write wakes first. The
+        write is not blocked when the car stays silent: the owner still gets an
+        attempt when the data link is down.
+        """
+        data = self.data
+        if data is not None and data.online:
+            return True
+        try:
+            await self.async_wake()
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.warning("Could not wake the vehicle: %s", exc)
+            return False
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while loop.time() < deadline:
+            await asyncio.sleep(WAKE_POLL_SECONDS)
+            data = self.data
+            if data is not None and data.online:
+                _LOGGER.debug("Vehicle is online")
+                return True
+        _LOGGER.warning("Vehicle did not report online within %s s", timeout)
+        return False
 
     async def _run_wake_task(self) -> None:
         task = self._wake_task
