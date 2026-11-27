@@ -6,6 +6,12 @@ settings back afterwards - with a door opening in the meantime aborting the
 whole thing. Doing it here keeps the sequence next to the departure plan it
 belongs to, survives an entity reload and needs no ``scripts.yaml``.
 
+A door opening means the driver is getting in, so it only ends the heat-up:
+the climate setpoint goes back to what it was while the climate keeps running,
+and the wheel and the seat are left alone - the car winds them down on its own
+schedule. A run that reaches the departure time without anybody getting in
+restores the whole picture, climate included.
+
 All vehicle traffic still goes through the integration's own entities, so the
 permission checks and the coordinator feedback stay in one place.
 """
@@ -177,12 +183,17 @@ class QuickDepartureHeating:
         await self._async_stop()
         await self.async_restore()
 
-    async def async_restore(self) -> None:
-        """Restore the settings captured before the heating started."""
+    async def async_restore(self, *, door_open: bool = False) -> None:
+        """Restore the settings captured before the heating started.
+
+        ``door_open`` is the driver getting in: only the climate setpoint goes
+        back, so the climate keeps heating or cooling to the old target instead
+        of being switched off under the driver's hands.
+        """
         if self._snapshot is None:
             return
         snapshot, self._snapshot = self._snapshot, None
-        await restore_heating(self._hass, self._entry_id, snapshot)
+        await restore_heating(self._hass, self._entry_id, snapshot, door_open=door_open)
 
     async def _async_run(self) -> None:
         """Wake the car, heat it, add wheel and seat, then restore."""
@@ -200,7 +211,9 @@ class QuickDepartureHeating:
             await self._call("switch", "turn_on", ids.get("heat"))
             early = self._target - WHEEL_LEAD
             if await self._wait(lambda: self._door_open(ids), self._seconds(early)):
-                await self._async_finish("drzwi otwarte w trakcie grzania")
+                await self._async_finish(
+                    "drzwi otwarte w trakcie grzania", door_open=True
+                )
                 return
             await self._call("switch", "turn_on", ids.get("wheel"))
             await self._call(
@@ -208,7 +221,7 @@ class QuickDepartureHeating:
             )
             late = self._target + HEAT_TAIL
             if await self._wait(lambda: self._door_open(ids), self._seconds(late)):
-                await self._async_finish("drzwi otwarte przed wyjazdem")
+                await self._async_finish("drzwi otwarte przed wyjazdem", door_open=True)
                 return
             await self._async_finish(None)
         except asyncio.CancelledError:
@@ -220,15 +233,26 @@ class QuickDepartureHeating:
             _LOGGER.debug("Quick departure heating for entry %s finished", hass)
 
     async def _async_finish(
-        self, reason: str | None, *, error: bool = False, restore: bool = True
+        self,
+        reason: str | None,
+        *,
+        error: bool = False,
+        restore: bool = True,
+        door_open: bool = False,
     ) -> None:
         """Put the settings back and tell the user how it ended."""
         if restore:
-            await self.async_restore()
+            await self.async_restore(door_open=door_open)
         else:
             self._snapshot = None
         if error:
             message = "Sekwencja grzania przerwana błędem - nastawa przywrócona."
+        elif reason and door_open:
+            message = (
+                f"Grzanie przerwane ({reason}), nastawa klimatyzacji przywrócona, "
+                "klimatyzacja pracuje dalej; fotel i kierownica wyłączą się same "
+                "zgodnie z algorytmem auta."
+            )
         elif reason:
             tail = ", nastawa przywrócona." if restore else "."
             message = f"Grzanie przerwane ({reason}){tail}"
@@ -281,9 +305,19 @@ class QuickDepartureHeating:
 
 
 async def restore_heating(
-    hass: HomeAssistant, entry_id: str, snapshot: dict[str, Any]
+    hass: HomeAssistant,
+    entry_id: str,
+    snapshot: dict[str, Any],
+    *,
+    door_open: bool = False,
 ) -> None:
-    """Put the climate, the wheel and the driver seat back as they were."""
+    """Put the climate back as it was - and the wheel and the seat, too.
+
+    After a door opened only the setpoint returns: the climate keeps working
+    towards the old target and the wheel and the seat are left to the car,
+    which ends their heating on its own schedule. Without a door the whole
+    picture comes back, climate off included.
+    """
     ids = entity_ids(hass, entry_id)
     temperature = snapshot.get("temperature")
     try:
@@ -294,7 +328,10 @@ async def restore_heating(
                 {"entity_id": ids["climate"], "temperature": float(temperature)},
                 blocking=True,
             )
-            await asyncio.sleep(SETPOINT_DELAY)
+            if not door_open:
+                await asyncio.sleep(SETPOINT_DELAY)
+        if door_open:
+            return
         hvac = snapshot.get("hvac")
         if ids.get("climate"):
             if hvac in HVAC_ACTIVE:

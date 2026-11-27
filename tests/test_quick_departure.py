@@ -278,14 +278,15 @@ async def test_a_door_opened_before_the_wheel_stops_the_sequence(fast, notes):
     await heating.async_start(_snapshot())
     await heating._task
 
-    domains = [(domain, service) for domain, service, _ in hass.services.calls]
-    assert ("switch", "turn_on") in domains
-    assert hass.services.calls.count(
-        ("switch", "turn_on", {"entity_id": "switch.tiggo_kierownica"})
-    ) == 0
+    assert hass.services.calls == [
+        ("button", "press", {"entity_id": "button.tiggo_wake"}),
+        ("switch", "turn_on", {"entity_id": "switch.tiggo_grzanie"}),
+        ("climate", "set_temperature", {"entity_id": "climate.tiggo", "temperature": 21.5}),
+    ]
     assert "drzwi otwarte w trakcie grzania" in notes[0]["message"]
-    # the old settings still came back
-    assert hass.services.calls[-1][0] == "select"
+    assert "klimatyzacja pracuje dalej" in notes[0]["message"]
+    assert heating.snapshot is None
+    assert heating.running is False
 
 
 async def test_a_door_opened_before_leaving_stops_the_sequence(fast, notes):
@@ -302,6 +303,46 @@ async def test_a_door_opened_before_leaving_stops_the_sequence(fast, notes):
         {"entity_id": "switch.tiggo_kierownica"},
     ) in hass.services.calls
     assert "drzwi otwarte przed wyjazdem" in notes[0]["message"]
+    # the climate keeps running towards the old target and the car ends the
+    # wheel and the seat on its own, so nothing is switched off here
+    assert hass.services.calls[-1] == (
+        "climate",
+        "set_temperature",
+        {"entity_id": "climate.tiggo", "temperature": 21.5},
+    )
+    assert [call for call in hass.services.calls if call[1] == "turn_off"] == []
+    seat_calls = [call for call in hass.services.calls if call[0] == "select"]
+    assert len(seat_calls) == 1  # only the heat-up to "high", no restore
+    assert seat_calls[0][2]["option"] == qd.SEAT_LEVEL
+
+
+async def test_restoring_after_a_door_leaves_the_wheel_and_the_seat_alone(fast):
+    """The door path is the setpoint only - no switch-off, no seat or wheel touch."""
+    hass = _Hass()
+    snapshot = _snapshot(temperature=22.0, hvac="heat", wheel="on", seat="medium")
+    await qd.restore_heating(hass, ENTRY, snapshot, door_open=True)
+
+    assert hass.services.calls == [
+        ("climate", "set_temperature", {"entity_id": "climate.tiggo", "temperature": 22.0})
+    ]
+
+
+async def test_restoring_without_a_door_brings_the_whole_picture_back(fast):
+    """Nobody got in: the wheel, the seat and the climate go back as they were."""
+    hass = _Hass()
+    snapshot = _snapshot(temperature=22.0, hvac="off", wheel="on", seat="medium")
+    await qd.restore_heating(hass, ENTRY, snapshot)
+
+    assert hass.services.calls == [
+        ("climate", "set_temperature", {"entity_id": "climate.tiggo", "temperature": 22.0}),
+        ("climate", "turn_off", {"entity_id": "climate.tiggo"}),
+        ("switch", "turn_on", {"entity_id": "switch.tiggo_kierownica"}),
+        (
+            "select",
+            "select_option",
+            {"entity_id": "select.tiggo_fotel", "option": "medium"},
+        ),
+    ]
 
 
 async def test_a_failing_command_restores_the_settings_and_says_so(fast, notes):
