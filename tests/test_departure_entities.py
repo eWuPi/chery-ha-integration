@@ -42,6 +42,28 @@ def scheduled_restores(monkeypatch):
     return scheduled
 
 
+@pytest.fixture(autouse=True)
+def no_heating(monkeypatch):
+    """Keep heating and state writes out: they need a real ``hass``.
+
+    The departure plan is what these tests describe, so the heating hook is
+    replaced by a no-op instead of reaching for a real ``hass``.
+    """
+    from custom_components.chery_europe import button as button_module
+
+    monkeypatch.setattr(
+        button_module.CheryEuropeDepartureSoonButton,
+        "_async_heat",
+        AsyncMock(),
+    )
+    # The button writes its state at the end; without a real hass that raises.
+    monkeypatch.setattr(
+        button_module.CheryEuropeDepartureSoonButton,
+        "async_write_ha_state",
+        Mock(),
+    )
+
+
 def _coordinator(plans=None, *, draft=None, armed=None, days=None):
     data = CheryData(vin=VIN, prepare_plans=plans)
     return SimpleNamespace(
@@ -56,13 +78,12 @@ def _coordinator(plans=None, *, draft=None, armed=None, days=None):
             send_travel_appointment=AsyncMock(return_value={"ok": True})
         ),
         invalidate_prepare_cache=Mock(),
+        mark_prepare_written=Mock(),
+        async_ensure_online=AsyncMock(return_value=True),
         async_set_updated_data=Mock(),
         async_add_listener=Mock(return_value=Mock()),
         hass=SimpleNamespace(),
         schedule_refresh_after_command=Mock(),
-        # the plan is only written to a car that is awake
-        async_ensure_online=AsyncMock(return_value=True),
-        mark_prepare_written=Mock(),
     )
 
 
@@ -326,7 +347,7 @@ async def test_a_commanded_off_state_survives_a_reload(monkeypatch):
     assert entity.is_on is False
     assert entity.extra_state_attributes == {"armed_commanded": True}
 
-# --- quick "departure in 15 minutes" button ---------------------------------
+# --- quick "departure in 15 minutes" switch ---------------------------------
 
 def test_soon_button_target_rounds_down_and_keeps_the_press_weekday() -> None:
     """The target time is now +15 minutes, with the weekday of the press."""
@@ -357,7 +378,7 @@ async def test_soon_button_shifts_the_time_arms_the_plan_and_adds_today(
     """One press rewrites the plan: +15 minutes, on, and today enabled."""
     from datetime import datetime
 
-    from custom_components.chery_europe import button as button_module
+    from custom_components.chery_europe import button as soon_module
 
     coordinator = _coordinator(
         [_departure_plan("06:05", repeat="workdays")],
@@ -365,9 +386,9 @@ async def test_soon_button_shifts_the_time_arms_the_plan_and_adds_today(
         armed=False,
         days=[1, 2, 3],
     )
-    entity = button_module.CheryEuropeDepartureSoonButton(coordinator, _entry())
+    entity = soon_module.CheryEuropeDepartureSoonButton(coordinator, _entry())
     monkeypatch.setattr(
-        button_module,
+        soon_module,
         "dt_util",
         SimpleNamespace(now=lambda: datetime(2026, 11, 28, 6, 0)),  # Saturday
     )
@@ -393,7 +414,7 @@ async def test_soon_button_leaves_every_departure_entity_switched_on(
     """After the press the plan is armed, today is on and the time is +15."""
     from datetime import datetime
 
-    from custom_components.chery_europe import button as button_module
+    from custom_components.chery_europe import button as soon_module
     from custom_components.chery_europe.switch import (
         DEPARTURE_DAY_DESCRIPTIONS,
         CheryEuropeDepartureDaySwitch,
@@ -403,7 +424,7 @@ async def test_soon_button_leaves_every_departure_entity_switched_on(
         [_departure_plan("06:05", repeat="workdays")], draft="06:05", armed=False
     )
     monkeypatch.setattr(
-        button_module,
+        soon_module,
         "dt_util",
         SimpleNamespace(now=lambda: datetime(2026, 11, 28, 8, 7)),  # Saturday
     )
@@ -412,7 +433,7 @@ async def test_soon_button_leaves_every_departure_entity_switched_on(
         coordinator, "data", data
     )
 
-    await button_module.CheryEuropeDepartureSoonButton(
+    await soon_module.CheryEuropeDepartureSoonButton(
         coordinator, _entry()
     ).async_press()
 
@@ -436,12 +457,12 @@ async def test_soon_button_does_not_drop_existing_days(monkeypatch) -> None:
     """Days already on the plan survive the press."""
     from datetime import datetime
 
-    from custom_components.chery_europe import button as button_module
+    from custom_components.chery_europe import button as soon_module
 
     coordinator = _coordinator([], draft="07:00", armed=False, days=[7])
-    entity = button_module.CheryEuropeDepartureSoonButton(coordinator, _entry())
+    entity = soon_module.CheryEuropeDepartureSoonButton(coordinator, _entry())
     monkeypatch.setattr(
-        button_module,
+        soon_module,
         "dt_util",
         SimpleNamespace(now=lambda: datetime(2026, 11, 25, 12, 30)),  # Wednesday
     )
@@ -472,17 +493,17 @@ async def test_soon_button_remembers_the_parameters_of_the_first_press(
     """A second press shifts the clock again but keeps the original snapshot."""
     from datetime import datetime
 
-    from custom_components.chery_europe import button as button_module
+    from custom_components.chery_europe import button as soon_module
 
     coordinator = _coordinator(
         [_departure_plan("07:30", repeat="workdays")], draft="07:30", armed=True
     )
     monkeypatch.setattr(
-        button_module,
+        soon_module,
         "dt_util",
         SimpleNamespace(now=lambda: datetime(2026, 11, 25, 6, 0)),  # Wednesday
     )
-    entity = button_module.CheryEuropeDepartureSoonButton(coordinator, _entry())
+    entity = soon_module.CheryEuropeDepartureSoonButton(coordinator, _entry())
 
     await entity.async_press()
     first = dict(coordinator.departure_previous)
@@ -501,7 +522,7 @@ def _freeze(monkeypatch, *, now, utcnow):
     """Point both modules at the same frozen clock."""
     from datetime import datetime
 
-    from custom_components.chery_europe import button as button_module
+    from custom_components.chery_europe import button as soon_module
     from custom_components.chery_europe import departure as departure_module
 
     fake = SimpleNamespace(
@@ -509,19 +530,19 @@ def _freeze(monkeypatch, *, now, utcnow):
         utcnow=lambda: utcnow,
         parse_datetime=lambda value: datetime.fromisoformat(value),
     )
-    monkeypatch.setattr(button_module, "dt_util", fake)
+    monkeypatch.setattr(soon_module, "dt_util", fake)
     monkeypatch.setattr(departure_module, "dt_util", fake)
 
 
 @pytest.fixture
 def soon_button():
     """Build the quick departure entity against a plan the owner already had."""
-    from custom_components.chery_europe import button as button_module
+    from custom_components.chery_europe import button as soon_module
 
     coordinator = _coordinator(
         [_departure_plan("07:30", repeat="workdays")], draft="07:30", armed=True
     )
-    return button_module.CheryEuropeDepartureSoonButton(coordinator, _entry()), coordinator
+    return soon_module.CheryEuropeDepartureSoonButton(coordinator, _entry()), coordinator
 
 
 @pytest.mark.asyncio
@@ -685,7 +706,7 @@ async def test_restore_resumes_after_a_restart(scheduled_restores, monkeypatch) 
     """A deadline saved in the state attributes is turned back into a timer."""
     from datetime import datetime
 
-    from custom_components.chery_europe import button as button_module
+    from custom_components.chery_europe import button as soon_module
 
     coordinator = _coordinator([_departure_plan("07:30")], draft="06:15", armed=True)
     saved = {
@@ -698,7 +719,7 @@ async def test_restore_resumes_after_a_restart(scheduled_restores, monkeypatch) 
         now=datetime(2026, 11, 25, 6, 10),
         utcnow=datetime(2026, 11, 25, 5, 10),
     )
-    entity = button_module.CheryEuropeDepartureSoonButton(coordinator, _entry())
+    entity = soon_module.CheryEuropeDepartureSoonButton(coordinator, _entry())
 
     async def _last_state():
         return SimpleNamespace(
@@ -722,7 +743,7 @@ async def test_restore_after_a_restart_runs_at_once_when_overdue(
     """A deadline that passed while Home Assistant was down restores immediately."""
     from datetime import datetime
 
-    from custom_components.chery_europe import button as button_module
+    from custom_components.chery_europe import button as soon_module
 
     coordinator = _coordinator([_departure_plan("07:30")], draft="06:15", armed=True)
     _freeze(
@@ -730,7 +751,7 @@ async def test_restore_after_a_restart_runs_at_once_when_overdue(
         now=datetime(2026, 11, 25, 6, 40),
         utcnow=datetime(2026, 11, 25, 5, 40),
     )
-    entity = button_module.CheryEuropeDepartureSoonButton(coordinator, _entry())
+    entity = soon_module.CheryEuropeDepartureSoonButton(coordinator, _entry())
 
     async def _last_state():
         return SimpleNamespace(
