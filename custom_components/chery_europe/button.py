@@ -30,7 +30,7 @@ from .departure import (
 )
 from .entity import (
     CheryEuropeEntity,
-    async_remove_unsupported,
+    async_sync_unsupported,
     control_permissions,
     iter_entry_coordinators,
     keep_feature,
@@ -87,7 +87,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Chery Europe buttons from a config entry."""
-    removed: list[str] = []
+    unsupported: list[str] = []
     entities: list[ButtonEntity] = []
     for coordinator in iter_entry_coordinators(entry):
         perms = control_permissions(coordinator)
@@ -137,11 +137,11 @@ async def async_setup_entry(
             perms,
             "departure",
             f"{vin}_{DEPARTURE_SOON_DESCRIPTION.key}",
-            removed,
+            unsupported,
         ):
             entities.append(CheryEuropeDepartureSoonButton(coordinator, entry))
     async_add_entities(entities)
-    async_remove_unsupported(hass, BUTTON, removed)
+    async_sync_unsupported(hass, BUTTON, entities, unsupported)
 
 
 class CheryEuropeCommandButton(CheryEuropeEntity, ButtonEntity):
