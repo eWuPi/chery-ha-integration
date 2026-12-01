@@ -140,6 +140,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = runtime
+    from .comfort_restore import ComfortRestore
+
+    for coordinator in coordinators:
+        watcher = ComfortRestore(hass, entry, coordinator)
+        await watcher.async_start()
+        entry.async_on_unload(watcher.stop)
     from .entity import (
         async_drop_vin_from_names,
         async_move_to_controls,
