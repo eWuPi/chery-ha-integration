@@ -60,6 +60,9 @@ def _coordinator(plans=None, *, draft=None, armed=None, days=None):
         async_add_listener=Mock(return_value=Mock()),
         hass=SimpleNamespace(),
         schedule_refresh_after_command=Mock(),
+        # the plan is only written to a car that is awake
+        async_ensure_online=AsyncMock(return_value=True),
+        mark_prepare_written=Mock(),
     )
 
 
@@ -147,7 +150,7 @@ async def test_turning_the_switch_on_creates_the_plan_from_the_draft() -> None:
     assert departure["enabled"] is True
     updated_data = coordinator.async_set_updated_data.call_args.args[0]
     assert updated_data.prepare_plans == plans
-    coordinator.invalidate_prepare_cache.assert_called_once()
+    coordinator.mark_prepare_written.assert_called_once()
     coordinator.schedule_refresh_after_command.assert_called_once()
 
 
